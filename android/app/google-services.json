@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "904949924655",
+    "project_id": "sos-connect-8543f",
+    "storage_bucket": "sos-connect-8543f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:904949924655:android:cfaaed4e896ef8258357da",
+        "android_client_info": {
+          "package_name": "com.example.sos_connect"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD9Pgm6jN2UFxYrk1OPlZ8jDtOqiGRyr7Q"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
