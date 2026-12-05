@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import 'firebase_options.dart';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -50,9 +52,8 @@ class SOSHomePage extends StatefulWidget {
 }
 
 class _SOSHomePageState extends State<SOSHomePage> {
-  static const String serverHost =
-      'bacterial-five-connectors-mounting.trycloudflare.com';
-  static const String serverUrl = 'https://$serverHost';
+static const String serverHost = '192.168.0.180';
+static const String serverUrl = 'http://$serverHost:8000';
   static const FlutterSecureStorage secureStorage = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
@@ -124,16 +125,15 @@ class _SOSHomePageState extends State<SOSHomePage> {
 
     await localNotifications.initialize(settings: initializationSettings);
 
-final channel = AndroidNotificationChannel(
-
-  'sos_alerts_v2',
-  'SOS Emergency Alerts',
-  description: 'High-priority emergency alerts with vibration',
-  importance: Importance.max,
-  playSound: true,
-  enableVibration: true,
-  vibrationPattern: Int64List.fromList([0, 500, 250, 500]),
-);
+    final channel = AndroidNotificationChannel(
+      'sos_alerts_v2',
+      'SOS Emergency Alerts',
+      description: 'High-priority emergency alerts with vibration',
+      importance: Importance.max,
+      playSound: true,
+      enableVibration: true,
+      vibrationPattern: Int64List.fromList([0, 500, 250, 500]),
+    );
     await localNotifications
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
@@ -149,19 +149,17 @@ final channel = AndroidNotificationChannel(
         id: message.hashCode,
         title: notification?.title ?? 'SOS EMERGENCY',
         body: notification?.body ?? 'An emergency alert has been received.',
-notificationDetails: NotificationDetails(
-android: AndroidNotificationDetails(
-  'sos_alerts_v2',
-  'SOS Emergency Alerts',
-  channelDescription: 'High-priority emergency alerts with vibration',
-  importance: Importance.max,
-  priority: Priority.max,
-  playSound: true,
-  enableVibration: true,
-  vibrationPattern: Int64List.fromList([0, 500, 250, 500]),
-),
-
-
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            'sos_alerts_v2',
+            'SOS Emergency Alerts',
+            channelDescription: 'High-priority emergency alerts with vibration',
+            importance: Importance.max,
+            priority: Priority.max,
+            playSound: true,
+            enableVibration: true,
+            vibrationPattern: Int64List.fromList([0, 500, 250, 500]),
+          ),
         ),
       );
     });
@@ -184,19 +182,16 @@ android: AndroidNotificationDetails(
       windows: windowsSettings,
     );
 
-    await localNotifications.initialize(
-      settings: initializationSettings,
-    );
+    await localNotifications.initialize(settings: initializationSettings);
 
     debugPrint('Windows notifications initialized');
   }
 
-  Future<void> showWindowsSOSNotification(
-    Map<String, dynamic> alert,
-  ) async {
+  Future<void> showWindowsSOSNotification(Map<String, dynamic> alert) async {
     try {
       final sender = alert['sender']?.toString() ?? 'Unknown';
-      final message = alert['message']?.toString() ?? 'Emergency alert received';
+      final message =
+          alert['message']?.toString() ?? 'Emergency alert received';
       final group = alert['group']?.toString() ?? 'Unknown';
 
       await localNotifications.show(
@@ -415,12 +410,14 @@ android: AndroidNotificationDetails(
 
     try {
       final groupId = Uri.encodeComponent(selectedGroup!['id'].toString());
-      final uri = Uri(
-        scheme: 'wss',
-        host: serverHost,
-        path: '/ws/$groupId',
-        queryParameters: {'token': deviceToken!},
-      );
+final uri = Uri(
+  scheme: 'ws',
+  host: serverHost,
+  port: 8000,
+  path: '/ws/$groupId',
+  queryParameters: {'token': deviceToken!},
+);
+
       final newChannel = WebSocketChannel.connect(uri);
       channel = newChannel;
       await newChannel.ready.timeout(const Duration(seconds: 15));
@@ -629,6 +626,425 @@ android: AndroidNotificationDetails(
     } catch (error) {
       if (mounted) showMessage('Could not join group: $error');
     }
+  }
+
+  Future<void> generateRecoveryCode() async {
+    final group = selectedGroup;
+    if (group == null || group['my_role'] != 'admin') {
+      showMessage('Only a group admin can generate a recovery code.');
+      return;
+    }
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse(
+              '$serverUrl/groups/${Uri.encodeComponent(group['id'].toString())}/recovery-codes',
+            ),
+            headers: authHeaders,
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final result = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode != 200 || result['success'] != true) {
+        throw Exception(result['detail'] ?? 'Could not generate recovery code');
+      }
+
+      final code = result['code'].toString();
+      final expires = result['expires_at']?.toString() ?? '';
+
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Device recovery code'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Share this one-time code only with the device you want to recover.',
+              ),
+              const SizedBox(height: 16),
+              SelectableText(
+                code,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.2,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('Expires: $expires', textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              const Text(
+                'The code can be used once. Keep it private.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: code));
+                if (dialogContext.mounted) {
+                  Navigator.pop(dialogContext);
+                }
+                if (mounted) showMessage('Recovery code copied.');
+              },
+              child: const Text('Copy code'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) showMessage('Recovery code error: $error');
+    }
+  }
+
+  Future<void> requestDeviceRecovery() async {
+    final controller = TextEditingController();
+
+    final code = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Recover an existing group'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'One-time recovery code',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Submit request'),
+          ),
+        ],
+      ),
+    );
+
+    controller.dispose();
+    if (code == null || code.trim().isEmpty) return;
+
+    try {
+      final response = await http
+          .post(
+            Uri.parse('$serverUrl/devices/recovery/request'),
+            headers: authHeaders,
+            body: jsonEncode({'code': code.trim()}),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      final result = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode != 200 || result['success'] != true) {
+        throw Exception(result['detail'] ?? 'Recovery request failed');
+      }
+
+      final requestId = result['request_id'].toString();
+      if (mounted) {
+        await showRecoveryStatusDialog(requestId);
+      }
+    } catch (error) {
+      if (mounted) showMessage('Recovery request error: $error');
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchRecoveryStatus(String requestId) async {
+    final response = await http
+        .get(
+          Uri.parse(
+            '$serverUrl/devices/recovery/status/${Uri.encodeComponent(requestId)}',
+          ),
+          headers: authHeaders,
+        )
+        .timeout(const Duration(seconds: 20));
+
+    final result = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode != 200 || result['success'] != true) {
+      throw Exception(result['detail'] ?? 'Could not check recovery status');
+    }
+    return result;
+  }
+
+  Future<void> showRecoveryStatusDialog(String requestId) async {
+    String currentStatus =
+        'Request submitted. Waiting for group admin approval.';
+    bool checking = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, updateDialog) => AlertDialog(
+          title: const Text('Recovery request'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.security, size: 42),
+              const SizedBox(height: 12),
+              Text(currentStatus, textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              const Text(
+                'You can check again after the group admin reviews your request.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: checking
+                  ? null
+                  : () async {
+                      updateDialog(() => checking = true);
+                      try {
+                        final result = await fetchRecoveryStatus(requestId);
+                        final state = result['status']?.toString() ?? 'unknown';
+
+                        if (state == 'approved' && result['approved'] == true) {
+                          final groupId = result['group_id']?.toString();
+                          if (groupId != null && mounted) {
+                            await refreshGroups(selectId: groupId);
+                          }
+                          currentStatus = 'Approved! Your existing group has been restored on this device.';
+                        } else if (state == 'pending') {
+                          currentStatus = 'Still waiting for admin approval.';
+                        } else if (state == 'rejected') {
+                          currentStatus =
+                              'The group admin rejected this request.';
+                        } else if (state == 'expired') {
+                          currentStatus = 'This recovery request has expired. Ask the admin for a new code.';
+                        } else {
+                          currentStatus = 'Current request status: $state';
+                        }
+                      } catch (error) {
+                        currentStatus = 'Could not check status: $error';
+                      } finally {
+                        updateDialog(() => checking = false);
+                      }
+                    },
+              child: checking
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Check status'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> manageRecoveryRequests() async {
+    final group = selectedGroup;
+    if (group == null || group['my_role'] != 'admin') {
+      showMessage('Only a group admin can manage recovery requests.');
+      return;
+    }
+
+    final groupId = group['id'].toString();
+    List<Map<String, dynamic>> requests = [];
+    bool loading = true;
+    bool initialLoadStarted = false;
+    String? loadError;
+
+    Future<void> loadRequests(
+      void Function(void Function()) updateDialog,
+    ) async {
+      updateDialog(() {
+        loading = true;
+        loadError = null;
+      });
+
+      try {
+        final response = await http
+            .get(
+              Uri.parse(
+                '$serverUrl/groups/${Uri.encodeComponent(groupId)}/recovery-requests',
+              ),
+              headers: authHeaders,
+            )
+            .timeout(const Duration(seconds: 20));
+
+        final result = jsonDecode(response.body) as Map<String, dynamic>;
+        if (response.statusCode != 200 || result['success'] != true) {
+          throw Exception(result['detail'] ?? 'Could not load requests');
+        }
+
+        final items = (result['requests'] as List<dynamic>? ?? [])
+            .map((item) => Map<String, dynamic>.from(item as Map))
+            .toList();
+
+        updateDialog(() {
+          requests = items;
+          loading = false;
+        });
+      } catch (error) {
+        updateDialog(() {
+          loading = false;
+          loadError = error.toString();
+        });
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, updateDialog) {
+          if (!initialLoadStarted) {
+            initialLoadStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (dialogContext.mounted) {
+                loadRequests(updateDialog);
+              }
+            });
+          }
+
+          return AlertDialog(
+            title: const Text('Device recovery requests'),
+            content: SizedBox(
+              width: 460,
+              child: loading && requests.isEmpty
+                  ? const Center(child: CircularProgressIndicator())
+                  : loadError != null
+                  ? Text(loadError!)
+                  : requests.isEmpty
+                  ? const Text('No pending recovery requests.')
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: requests.length,
+                      separatorBuilder: (_, __) => const Divider(),
+                      itemBuilder: (context, index) {
+                        final item = requests[index];
+                        final requestId = item['id'].toString();
+
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.devices),
+                          title: Text(
+                            item['device_name']?.toString() ?? 'Unknown device',
+                          ),
+                          subtitle: Text(
+                            'Requested: ${item['requested_at'] ?? ''}',
+                          ),
+                          trailing: Wrap(
+                            spacing: 4,
+                            children: [
+                              IconButton(
+                                tooltip: 'Approve device',
+                                icon: const Icon(
+                                  Icons.check_circle,
+                                  color: Colors.green,
+                                ),
+                                onPressed: () async {
+                                  try {
+                                    final response = await http
+                                        .post(
+                                          Uri.parse(
+                                            '$serverUrl/recovery-requests/$requestId/approve',
+                                          ),
+                                          headers: authHeaders,
+                                        )
+                                        .timeout(const Duration(seconds: 20));
+
+                                    final result = jsonDecode(
+                                      response.body,
+                                    ) as Map<String, dynamic>;
+                                    if (response.statusCode != 200 ||
+                                        result['success'] != true) {
+                                      throw Exception(
+                                        result['detail'] ?? 'Approval failed',
+                                      );
+                                    }
+
+                                    await loadRequests(updateDialog);
+                                    if (mounted) {
+                                      showMessage('Device recovery approved.');
+                                    }
+                                  } catch (error) {
+                                    if (mounted) {
+                                      showMessage('Approval error: $error');
+                                    }
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'Reject device',
+                                icon: const Icon(
+                                  Icons.cancel,
+                                  color: Colors.red,
+                                ),
+                                onPressed: () async {
+                                  try {
+                                    final response = await http
+                                        .post(
+                                          Uri.parse(
+                                            '$serverUrl/recovery-requests/$requestId/reject',
+                                          ),
+                                          headers: authHeaders,
+                                        )
+                                        .timeout(const Duration(seconds: 20));
+
+                                    final result = jsonDecode(
+                                      response.body,
+                                    ) as Map<String, dynamic>;
+                                    if (response.statusCode != 200 ||
+                                        result['success'] != true) {
+                                      throw Exception(
+                                        result['detail'] ?? 'Rejection failed',
+                                      );
+                                    }
+
+                                    await loadRequests(updateDialog);
+                                    if (mounted) {
+                                      showMessage('Recovery request rejected.');
+                                    }
+                                  } catch (error) {
+                                    if (mounted) {
+                                      showMessage('Rejection error: $error');
+                                    }
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => loadRequests(updateDialog),
+                child: const Text('Refresh'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    // The dialog's Refresh button loads requests on demand.
   }
 
   Future<void> leaveSelectedGroup() async {
@@ -1005,6 +1421,31 @@ android: AndroidNotificationDetails(
                         icon: const Icon(Icons.login),
                         label: const Text('Join with code'),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: requestDeviceRecovery,
+                        icon: const Icon(Icons.restore),
+                        label: const Text('Recover existing group'),
+                      ),
+                      if (selectedGroup?['my_role'] == 'admin')
+                        OutlinedButton.icon(
+                          onPressed: generateRecoveryCode,
+                          icon: const Icon(Icons.key),
+                          label: const Text('Generate recovery code'),
+                        ),
+                      if (selectedGroup?['my_role'] == 'admin')
+                        OutlinedButton.icon(
+                          onPressed: manageRecoveryRequests,
+                          icon: const Icon(Icons.verified_user),
+                          label: const Text('Manage requests'),
+                        ),
                     ],
                   ),
                   const SizedBox(height: 28),
