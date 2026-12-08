@@ -52,7 +52,7 @@ class SOSHomePage extends StatefulWidget {
 }
 
 class _SOSHomePageState extends State<SOSHomePage> {
-static const String serverHost = '192.168.0.180';
+static const String serverHost = '192.168.0.182';
 static const String serverUrl = 'http://$serverHost:8000';
   static const FlutterSecureStorage secureStorage = FlutterSecureStorage(
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
